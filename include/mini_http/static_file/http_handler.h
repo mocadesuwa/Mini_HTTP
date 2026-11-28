@@ -3,12 +3,19 @@
 #include "mini_http/http/http_request.h"
 #include "mini_http/http/http_response.h"
 
+#include "mini_http/static_file/file_body.h"
+
 #include <filesystem>
 #include <string_view>
 
 namespace mini_http {
 
-HttpResponse handle_request(
+struct PreparedResponse {
+    HttpResponse response;
+    std::shared_ptr<FileBody> file;
+};
+
+PreparedResponse handle_request(
     const HttpRequest& request,
     const std::filesystem::path& document_root);
 

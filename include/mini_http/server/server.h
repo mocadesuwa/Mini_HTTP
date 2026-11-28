@@ -47,6 +47,9 @@ private:
     bool dispatch_request(
         int client_fd, std::uint64_t id, HttpRequest request);
 
+    bool dispatch_file_read(int fd, std::uint64_t id, std::shared_ptr<FileBody> file);
+    void post_part(int fd, std::uint64_t id, std::string bytes, std::shared_ptr<FileBody> file);
+
     void close_connection(int client_fd);
 
     void close_idle_connections(std::chrono::seconds idle_timeout);

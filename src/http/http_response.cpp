@@ -28,6 +28,10 @@ std::string_view reason_phrase(int status_code) {
 } // inner namespace
 
 std::string HttpResponse::serialize() const {
+    return serialize_headers(body.size()) + body;
+}
+
+std::string HttpResponse::serialize_headers(std::uint64_t content_length) const {
     std::string result = "HTTP/1.1 ";
     result += std::to_string(status_code);
     result += " ";
@@ -37,7 +41,7 @@ std::string HttpResponse::serialize() const {
 
     result += "Content-Type: " + content_type + "\r\n";
 
-    result += "Content-Length: " + std::to_string(body.size()) + "\r\n";
+    result += "Content-Length: " + std::to_string(content_length) + "\r\n";
 
     if(keep_alive) {
         result += "Connection: keep-alive\r\n";
@@ -50,7 +54,7 @@ std::string HttpResponse::serialize() const {
         result += value + "\r\n";
     }
 
-    result += "\r\n" + body;
+    result += "\r\n";
 
     return result;
 }

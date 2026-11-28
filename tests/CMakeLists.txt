@@ -27,3 +27,10 @@ set_tests_properties(http_handler path_resolve PROPERTIES
 )
 
 add_subdirectory(demos)
+
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME file_download COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/file_download_test.py" $<TARGET_FILE:mini_http_server>)
+    set_tests_properties(file_download PROPERTIES TIMEOUT 30)
+endif()

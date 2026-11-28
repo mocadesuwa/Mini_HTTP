@@ -8,6 +8,7 @@ add_library(mini_http
     http/http_request.cpp
     http/http_parser.cpp
     http/http_response.cpp
+    static_file/file_body.cpp
     static_file/http_handler.cpp
     runtime/thread_pool.cpp
     runtime/logger.cpp

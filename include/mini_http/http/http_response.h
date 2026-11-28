@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
@@ -14,6 +15,7 @@ struct HttpResponse {
 
     bool keep_alive{false};
 
+    std::string serialize_headers(std::uint64_t content_length) const;
     std::string serialize() const;
 };
 

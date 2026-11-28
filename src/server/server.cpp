@@ -285,7 +285,10 @@ bool Server::handle_event(int fd, std::uint32_t events) {
     ConnectionAction action = connection.handle_event(
         event_loop_, request);
 
-    if(action == ConnectionAction::RequestReady) {
+    if(action == ConnectionAction::NeedFileChunk) {
+        const bool submitted = dispatch_file_read(client_fd, connection.id(), connection.take_file());
+        action = submitted ? ConnectionAction::Keep : ConnectionAction::Close;
+    } else if(action == ConnectionAction::RequestReady) {
         const bool submitted = dispatch_request(
             client_fd, connection.id(), std::move(request));
 
@@ -361,45 +364,50 @@ bool Server::dispatch_request(
         return false;
     }
 
-    const bool keep_alive = should_keep_alive(request);
-
     return thread_pool_.submit(
-        [this, client_fd, id, request = std::move(request), keep_alive] {
+        [this, client_fd, id, request = std::move(request)] {
             std::string bytes;
-            bool succeeded = false;
-
+            std::shared_ptr<FileBody> file;
             try {
-                HttpResponse response = handle_request(request, document_root_);
-                response.keep_alive = keep_alive;
-                bytes = response.serialize();
-
-                succeeded = true;
-            } catch(...) {
-                log(LogLevel::Error, "HTTP handler failed");
+                auto prepared = handle_request(request, document_root_);
+                auto& response = prepared.response;
+                response.keep_alive = should_keep_alive(request);
+                file = std::move(prepared.file);
+                bytes = file ? response.serialize_headers(file->remaining()) : response.serialize();
+            } catch(const std::exception& error) {
+                log(LogLevel::Error, error.what());
             }
-
-            const bool posted = event_loop_.post(
-                [this, client_fd, id, succeeded, keep_alive,
-                bytes = std::move(bytes)]() mutable {
-                    auto it = connections_.find(client_fd);
-
-                    if(it == connections_.end() || it->second.id() != id) {
-                        return;
-                    }
-
-                    if(!succeeded ||
-                        !it->second.start_response(
-                            event_loop_, std::move(bytes), keep_alive && !stopping_)) {
-                        close_connection(client_fd);
-                    }
-                }
-            );
-
-            if(!posted) {
-                log(LogLevel::Error, "post response failed");
-            }
-
+            post_part(client_fd, id, std::move(bytes), std::move(file));
         });
+}
+
+bool Server::dispatch_file_read(int fd, std::uint64_t id, std::shared_ptr<FileBody> file) {
+    if(!event_loop_.modify_fd(fd, 0)) return false;
+
+    return thread_pool_.submit([this, fd, id, file = std::move(file)]() mutable {
+        std::string bytes;
+        try {
+            bytes = file->read_chunk();
+        } catch(const std::exception& error) {
+            log(LogLevel::Error, error.what());
+        }
+        post_part(fd, id, std::move(bytes), std::move(file));
+    });
+}
+
+void Server::post_part(int fd, std::uint64_t id, std::string bytes, std::shared_ptr<FileBody> file) {
+    // Empty files need only headers; the last data chunk needs no successor.
+    if(file && file->remaining() == 0) file.reset();
+    if(!event_loop_.post([this, fd, id, bytes = std::move(bytes), file = std::move(file)]() mutable {
+        auto it = connections_.find(fd);
+        if(it == connections_.end() || it->second.id() != id) return;
+        // Every successful part (including headers for an empty file) is nonempty.
+        if(bytes.empty() || !it->second.start_part(event_loop_, std::move(bytes), std::move(file))) {
+            close_connection(fd);
+        }
+    })) {
+        log(LogLevel::Error, "post response failed");
+    }
 }
 
 void Server::close_connection(int client_fd) {

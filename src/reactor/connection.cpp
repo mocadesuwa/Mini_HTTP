@@ -175,8 +175,18 @@ bool watch_writable(EventLoop& event_loop, int client_fd) {
 
 bool Connection::start_response(
     EventLoop& event_loop, std::string bytes, bool keep_alive) {
-    set_response(std::move(bytes));
     keep_alive_ = keep_alive;
+    return start_part(event_loop, std::move(bytes), nullptr);
+}
+
+std::shared_ptr<FileBody> Connection::take_file() noexcept {
+    return std::move(file_);
+}
+
+bool Connection::start_part(
+    EventLoop& event_loop, std::string bytes, std::shared_ptr<FileBody> file) {
+    set_response(std::move(bytes));
+    file_ = std::move(file);
     // 业务完成，连接开始准备发送
     processing_ = false;
     state_.io_idle_since = std::chrono::steady_clock::now();
@@ -202,11 +212,19 @@ ConnectionAction Connection::handle_event(EventLoop& event_loop, HttpRequest& re
             return ConnectionAction::Close;
         }
 
+        if(file_) {
+            // Drop the consumed allocation before another worker allocates a chunk.
+            std::string{}.swap(state_.response_bytes);
+            state_.sent_bytes = 0;
+            processing_ = true;
+            return ConnectionAction::NeedFileChunk;
+        }
+
         if(!keep_alive_) {
             return ConnectionAction::Close;
         }
 
-        state_.response_bytes.clear();
+        std::string{}.swap(state_.response_bytes);
         state_.sent_bytes = 0;
 
         if(!event_loop.modify_fd(client_fd_, EPOLLIN)) {
@@ -223,6 +241,7 @@ ConnectionAction Connection::handle_event(EventLoop& event_loop, HttpRequest& re
 
     switch(result) {
         case ReadResult::Complete: {
+            keep_alive_ = should_keep_alive(request);
             processing_ = true;
             return ConnectionAction::RequestReady;
         }

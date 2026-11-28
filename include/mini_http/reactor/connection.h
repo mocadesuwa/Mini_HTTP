@@ -2,6 +2,7 @@
 
 #include "mini_http/http/http_request.h"
 
+#include <memory>
 #include <string>
 #include <cstddef>
 #include <cstdint>
@@ -46,11 +47,13 @@ WriteResult flush_response(
 
 
 class EventLoop;
+class FileBody;
 
 enum class ConnectionAction {
     Keep,
     Close,
-    RequestReady
+    RequestReady,
+    NeedFileChunk
 };
 
 class Connection {
@@ -79,6 +82,9 @@ public:
     bool start_response(
         EventLoop& event_loop, std::string bytes, bool keep_alive = false);
 
+    bool start_part(EventLoop& event_loop, std::string bytes, std::shared_ptr<FileBody> file);
+    std::shared_ptr<FileBody> take_file() noexcept;
+
     bool idle_timed_out(
         std::chrono::steady_clock::time_point now,
         std::chrono::seconds idle_timeout) const noexcept;
@@ -89,6 +95,7 @@ private:
     int client_fd_{-1};
     std::uint64_t id_{0};
     ConnectionState state_;
+    std::shared_ptr<FileBody> file_; // Present when more file bytes remain to be read.
     bool processing_{false};
 
     bool keep_alive_{false};

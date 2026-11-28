@@ -2,6 +2,8 @@
 #include "mini_http/http/http_request.h"
 #include "mini_http/reactor/event_loop.h"
 
+#include "mini_http/static_file/file_body.h"
+
 #include <sys/epoll.h>
 #include <sys/socket.h>
 #include <fcntl.h>
@@ -30,6 +32,34 @@ void expect(bool condition, std::string_view case_name, std::string_view message
         throw std::runtime_error(
             std::string(case_name) + ": " + std::string(message));
     }
+}
+
+void test_partial_chunk_write() {
+    const char* name = "partial chunk write";
+    int sockets[2];
+    expect(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0, name, "socketpair");
+    Connection sender(sockets[0], 1);
+    Connection peer(sockets[1], 2);
+    const int send_buffer = 4096;
+    expect(setsockopt(sender.fd(), SOL_SOCKET, SO_SNDBUF, &send_buffer, sizeof(send_buffer)) == 0,
+           name, "SO_SNDBUF");
+
+    std::string expected(mini_http::FileBody::chunk_size, ' ');
+    for(std::size_t i = 0; i < expected.size(); ++i) expected[i] = static_cast<char>(i % 251);
+    sender.set_response(expected);
+    expect(sender.flush_response() == mini_http::WriteResult::WouldBlock, name, "expected EAGAIN");
+    expect(sender.state().sent_bytes > 0 && sender.state().sent_bytes < expected.size(),
+           name, "expected a partial write");
+
+    std::string received;
+    while(received.size() < expected.size()) {
+        char buffer[2048];
+        const auto count = recv(peer.fd(), buffer, sizeof(buffer), MSG_DONTWAIT);
+        expect(count > 0, name, "expected pending bytes");
+        received.append(buffer, static_cast<std::size_t>(count));
+        expect(sender.flush_response() != mini_http::WriteResult::IoError, name, "resume failed");
+    }
+    expect(received == expected, name, "resumed at wrong offset");
 }
 
 void test_buffered_requests() {
@@ -573,6 +603,7 @@ int main() {
     };
 
     const TestGroup groups[] = {
+        {"partial chunk write", test_partial_chunk_write},
         {"bufferd request", test_buffered_requests},
         {"fragmented requests", test_fragmented_requests},
         {"bad buffered requests", test_bad_buffered_request},
@@ -591,7 +622,7 @@ int main() {
         }
     }
 
-    std::cout << "All 6 connection test groups passed\n";
+    std::cout << "All 7 connection test groups passed\n";
 
     return 0;
 }

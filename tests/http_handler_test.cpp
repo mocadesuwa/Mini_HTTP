@@ -58,11 +58,12 @@ void test_get_root() {
     };
 
 
-    const HttpResponse response = handle_request(request, document_root);
+    const auto prepared = handle_request(request, document_root);
+    const auto& response = prepared.response;
 
     expect(response.status_code == 200,
             "get root", "expected status 200");
-    expect(response.body == index_body,
+    expect(prepared.file && prepared.file->read_chunk() == index_body,
             "get root", "root response body dismatch");
     expect(response.content_type == "text/html; charset=utf-8",
             "get root", "content-type dismatch");
@@ -88,7 +89,7 @@ void test_get_not_found() {
         {}, ""
     };
 
-    const HttpResponse response = handle_request(request, document_root);
+    const HttpResponse response = handle_request(request, document_root).response;
 
     expect(response.status_code == 404,
         "get not found", "expected status 404");
@@ -120,7 +121,7 @@ void test_method_not_allowed() {
     for(const HttpRequest& request : cases) {
         const std::string case_name = request.method + " " + request.target;
 
-        const HttpResponse response = handle_request(request, document_root);
+        const HttpResponse response = handle_request(request, document_root).response;
 
         expect(response.status_code == 405,
             case_name, "expected status 405");
@@ -200,12 +201,13 @@ void test_static_files() {
         HttpRequest request = {
             "GET", target, "HTTP/1.1", {}, ""};
 
-        HttpResponse response = handle_request(request, document_root);
+        auto prepared = handle_request(request, document_root);
+        const auto& response = prepared.response;
 
         expect(response.status_code == 200,
                 test.name, "expected status 200");
-        expect(response.body == test.body,
-                test.name, "response body dismatch");
+        expect(prepared.file && prepared.file->read_chunk() == test.body,
+                test.name, "response body mismatch");
         expect(response.content_type == test.expected_content_type,
                 test.name, "content-type dismatch");
     }
@@ -222,7 +224,7 @@ void test_binary_and_empty_files() {
 
     expect(!ec, "prepare document root", "failed to create document root");
 
-    std::string binary_body(5000, 'x');
+    std::string binary_body(2 * mini_http::FileBody::chunk_size + 17, 'x');
     binary_body[123] = '\0';
     binary_body += "\r\n";
 
@@ -256,16 +258,16 @@ void test_binary_and_empty_files() {
         HttpRequest request = {
             "GET", target, "HTTP/1.1", {}, ""};
 
-        HttpResponse response = handle_request(request, document_root);
+        auto prepared = handle_request(request, document_root);
+        const auto& response = prepared.response;
 
         expect(response.status_code == 200,
                 test.name, "expected status 200");
-        expect(response.body == test.body,
-                test.name, "response body dismatch");
+        expect(prepared.file && response.body.empty(), test.name, "expected file source");
         expect(response.content_type == "application/octet-stream",
                 test.name, "content-type dismatch");
 
-        const std::string serialized = response.serialize();
+        const std::string serialized = response.serialize_headers(prepared.file->remaining());
         const std::size_t separator = serialized.find("\r\n\r\n");
 
         expect(separator != std::string::npos,
@@ -273,7 +275,14 @@ void test_binary_and_empty_files() {
 
         const std::size_t body_start = separator + 4;
         const std::string headers = serialized.substr(0, body_start);
-        const std::string actual_body = serialized.substr(body_start);
+        expect(body_start == serialized.size(), test.name, "headers contain body data");
+        std::string actual_body;
+        while(prepared.file->remaining() > 0) {
+            auto chunk = prepared.file->read_chunk();
+            expect(!chunk.empty() && chunk.size() <= mini_http::FileBody::chunk_size,
+                   test.name, "unexpected chunk size");
+            actual_body += chunk;
+        }
 
         const std::string expected_header =
             "\r\nContent-Length: " +
@@ -334,7 +343,7 @@ void test_file_errors() {
             "GET", test.target, "HTTP/1.1", {}, ""};
 
         const HttpResponse response =
-            handle_request(request, test.root_directory);
+            handle_request(request, test.root_directory).response;
 
         expect(response.status_code == test.expected_status,
                 test.name, "expected status");

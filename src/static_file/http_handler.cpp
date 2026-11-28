@@ -4,8 +4,6 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <fstream>
-#include <cerrno>
 #include <utility>
 
 namespace mini_http {
@@ -91,95 +89,13 @@ bool decode_request_path(
     return true;
 }
 
-int read_file_body(
-    const std::filesystem::path& file_path,
-    std::string& body) {
-
-    body.clear();
-
-    std::error_code ec;
-    std::filesystem::file_status file_status =
-        std::filesystem::status(file_path, ec);
-
-    if(ec) {
-        // 路径中的目录或文件不存在
-        // 中间路径组件不是目录
-
-        if(ec == std::errc::no_such_file_or_directory ||
-            ec == std::errc::not_a_directory) {
-            return 404;
-        }
-
-        // 权限不足
-        // 操作不被允许
-        if(ec == std::errc::permission_denied ||
-            ec == std::errc::operation_not_permitted) {
-            return 403;
-        }
-
-        // 其他查询错误
-        return 500;
-    }
-
-    if(!std::filesystem::exists(file_status)) {
-        return 404;
-    }
-
-    if(!std::filesystem::is_regular_file(file_status)) {
-        return 403;
-    }
-
-    std::ifstream file;
-    errno = 0;
-    file.open(file_path, std::ios::binary);
-    const int open_error = errno;
-
-    if(!file.is_open()) {
-        if(open_error == EACCES || open_error == EPERM) {
-            return 403;
-        }
-
-        if(open_error == ENOENT || open_error == ENOTDIR) {
-            return 404;
-        }
-
-        return 500;
-    }
-
-    std::string contents;
-    char buffer[4096];
-
-    while(true) {
-        file.read(buffer, sizeof(buffer));
-        const std::streamsize count = file.gcount();
-
-        if(count > 0) {
-            contents.append(buffer, static_cast<std::size_t>(count));
-        }
-
-        if(file.bad()) {
-            return 500;
-        }
-
-        if(file.eof()) {
-            break;
-        }
-
-        if(file.fail()) {
-            return 500;
-        }
-    }
-
-    body = std::move(contents);
-    return 200;
-}
-
 } // inner namespace
 
-HttpResponse handle_request(
+PreparedResponse handle_request(
     const HttpRequest& request,
     const std::filesystem::path& document_root) {
-    HttpResponse response;
+    PreparedResponse result;
+    auto& response = result.response;
 
     if(request.method != "GET") {
         response.status_code = 405;
@@ -188,7 +104,7 @@ HttpResponse handle_request(
 
         response.extra_headers.emplace_back("Allow", "GET");
 
-        return response;
+        return result;
     }
 
     std::filesystem::path file_path;
@@ -196,7 +112,7 @@ HttpResponse handle_request(
         request.target, document_root, file_path);
 
     if(status == 200) {
-        status = read_file_body(file_path, response.body);
+        status = FileBody::open(file_path, result.file);
     }
 
 
@@ -219,7 +135,7 @@ HttpResponse handle_request(
         response.content_type = content_type_for(file_path);
     }
 
-    return response;
+    return result;
 
 }
 
