@@ -4,7 +4,7 @@
 #include "mini_http/reactor/acceptor.h"
 #include "mini_http/reactor/event_loop.h"
 #include "mini_http/runtime/thread_pool.h"
-#include "mini_http/server/config.h"
+#include "mini_http/server/run_server.h"
 #include "mini_http/server/shutdown_signal.h"
 
 
@@ -22,9 +22,6 @@ bool send_all(
     int client_fd,
     std::string_view bytes
 );
-
-int run_server(const ServerConfig& config);
-int run_server(std::uint16_t port);
 
 class Server {
 public:

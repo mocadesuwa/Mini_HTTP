@@ -2,7 +2,7 @@
 
 ## 项目简介
 
-Mini_HTTP 是一个基于 C++17 和 Linux Socket API 的 HTTP 服务器学习项目，
+Mini_HTTP 是一个基于 C++20 和 Linux Socket API 的 HTTP 服务器学习项目，
 在 WSL / Ubuntu 环境下开发。
 
 项目从阻塞 Socket 开始，逐步实现 HTTP 解析、非阻塞读写、Reactor、
@@ -14,7 +14,7 @@ IO 线程负责 Socket 收发和连接生命周期，worker 负责文件读取�
 
 ## 目录结构
 
-头文件与源文件按相同职责分组，分别位于 `include/mini_http/` 和 `src/`：
+头文件与源文件按相同职责分组，分别位于 `libs/mini_http/include/mini_http/` 和 `libs/mini_http/src/`：
 
 | 分组 | 职责 |
 | --- | --- |
@@ -26,21 +26,18 @@ IO 线程负责 Socket 收发和连接生命周期，worker 负责文件读取�
 
 ```text
 mini_http/
-├── CMakeLists.txt          # 项目配置和子目录入口
-├── include/mini_http/      # 按上述分组组织的头文件
-├── src/
-│   ├── CMakeLists.txt      # 库及服务器目标
-│   ├── main.cpp           # 程序入口
-│   ├── server/
-│   ├── reactor/
-│   ├── http/
-│   ├── static_file/
-│   └── runtime/
+├── CMakeLists.txt          # 组合库、程序、测试和示例
+├── cmake/                  # C++ 标准与构建输出设置
+├── apps/mini_http_server/  # 可执行程序入口
+├── libs/mini_http/
+│   ├── CMakeLists.txt      # mini_http 库
+│   ├── include/mini_http/  # 库头文件
+│   └── src/                # 按职责分组的实现
 ├── tests/
-│   ├── CMakeLists.txt      # 自动测试和CTest注册
-│   ├── *_test.cpp
-│   └── demos/             # 独立示例及其CMake配置
-├── www/                   # 默认静态文件目录
+│   ├── unit/               # C++ 单元测试
+│   └── integration/        # 真实服务器下载测试
+├── examples/               # 线程池、eventfd 和 socket 示例
+├── www/                    # 默认静态文件目录
 └── README.md
 ```
 
@@ -90,7 +87,7 @@ mini_http/
 
 ## 构建与运行
 
-需要支持 C++17 的编译器、CMake 3.20 及以上版本，以及 Linux / WSL 环境。
+需要支持 C++20 的编译器、CMake 3.20 及以上版本，以及 Linux / WSL 环境。
 在项目根目录执行：
 
 ```bash
@@ -138,4 +135,4 @@ set -o pipefail
 ctest --test-dir build --output-on-failure 2>&1 | tee -a build.log
 ```
 
-测试失败时先检查 build.log。`tests/demos/` 中保留独立示例，不注册到 CTest。
+测试失败时先检查 build.log。`examples/` 中保留独立示例，不注册到 CTest。

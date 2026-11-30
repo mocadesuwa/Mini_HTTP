@@ -4,18 +4,15 @@ project(mini_http
     LANGUAGES CXX
 )
 
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS ON)
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+include(cmake/ProjectSettings.cmake)
 
-# 拆分子目录后仍将程序和库输出到构建根目录。
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
-set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+# CTest 提供 BUILD_TESTING 开关，默认将自动测试纳入构建。
+include(CTest)
 
-find_package(Threads REQUIRED)
-enable_testing()
-
-add_subdirectory(src)
-add_subdirectory(tests)
+# 先定义核心库，再配置依赖它的程序、示例和测试。
+add_subdirectory(libs/mini_http)
+add_subdirectory(apps/mini_http_server)
+add_subdirectory(examples)
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()
