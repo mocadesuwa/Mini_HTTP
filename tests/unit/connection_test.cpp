@@ -34,6 +34,37 @@ void expect(bool condition, std::string_view case_name, std::string_view message
     }
 }
 
+void test_cancel_pending_file_read() {
+    const char* name = "cancel pending file read";
+    EventLoop loop;
+    std::shared_ptr<mini_http::FileBody> worker_file;
+    std::weak_ptr<int> frame_marker;
+    {
+        int sockets[2];
+        expect(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0, name, "socketpair");
+        Connection sender(sockets[0], 1);
+        Connection peer(sockets[1], 2);
+        expect(loop.add_fd(sender.fd(), EPOLLIN), name, "register socket");
+
+        std::shared_ptr<mini_http::FileBody> file;
+        expect(mini_http::FileBody::open(__FILE__, file) == 200, name, "open fixture");
+        auto marker = std::make_shared<int>(0);
+        frame_marker = marker;
+        expect(sender.start_download(loop, "headers", std::move(file),
+            [&worker_file, marker = std::move(marker)](const auto& source) {
+                worker_file = source; // 模拟已提交但尚未执行的读取。
+                return true;
+            }), name, "start download");
+        HttpRequest request;
+        expect(sender.handle_event(loop, request) == mini_http::ConnectionAction::Keep,
+               name, "flush headers");
+        expect(sender.processing() && worker_file && !frame_marker.expired(),
+               name, "download should be suspended waiting for the worker");
+    }
+    expect(frame_marker.expired(), name, "suspended frame survived disconnect");
+    expect(!worker_file->read_chunk().empty(), name, "worker lost its file on disconnect");
+}
+
 void test_partial_chunk_write() {
     const char* name = "partial chunk write";
     int sockets[2];
@@ -603,6 +634,7 @@ int main() {
     };
 
     const TestGroup groups[] = {
+        {"cancel pending file read", test_cancel_pending_file_read},
         {"partial chunk write", test_partial_chunk_write},
         {"bufferd request", test_buffered_requests},
         {"fragmented requests", test_fragmented_requests},
@@ -622,7 +654,7 @@ int main() {
         }
     }
 
-    std::cout << "All 7 connection test groups passed\n";
+    std::cout << "All 8 connection test groups passed\n";
 
     return 0;
 }

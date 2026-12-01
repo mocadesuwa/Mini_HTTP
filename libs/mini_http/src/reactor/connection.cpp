@@ -176,17 +176,42 @@ bool watch_writable(EventLoop& event_loop, int client_fd) {
 bool Connection::start_response(
     EventLoop& event_loop, std::string bytes, bool keep_alive) {
     keep_alive_ = keep_alive;
-    return start_part(event_loop, std::move(bytes), nullptr);
+    return start_part(event_loop, std::move(bytes));
 }
 
-std::shared_ptr<FileBody> Connection::take_file() noexcept {
-    return std::move(file_);
+bool Connection::start_download(EventLoop& loop, std::string headers,
+                                std::shared_ptr<FileBody> file, SubmitRead submit) {
+    download_ = send_file(loop, std::move(headers), std::move(file), std::move(submit));
+    return download_.resume();
 }
 
-bool Connection::start_part(
-    EventLoop& event_loop, std::string bytes, std::shared_ptr<FileBody> file) {
+DownloadTask Connection::send_file(EventLoop& loop, std::string headers,
+                                   std::shared_ptr<FileBody> file, SubmitRead submit) {
+    if(!start_part(loop, std::move(headers))) co_return false;
+    co_await std::suspend_always{}; // handle_event 确认整个响应头写完后恢复。
+
+    while(file->remaining() > 0) {
+        std::string{}.swap(state_.response_bytes);
+        processing_ = true;
+        if(!loop.modify_fd(client_fd_, 0) || !submit(file)) co_return false;
+        co_await std::suspend_always{}; // file_chunk_ready 已将结果移入发送缓冲区。
+
+        processing_ = false;
+        state_.io_idle_since = std::chrono::steady_clock::now();
+        if(!watch_writable(loop, client_fd_)) co_return false;
+        co_await std::suspend_always{}; // 部分写入继续等 EPOLLOUT，整段写完才恢复。
+    }
+    co_return true;
+}
+
+bool Connection::file_chunk_ready(std::string bytes) {
+    if(!download_ || !processing_ || bytes.empty()) return false;
     set_response(std::move(bytes));
-    file_ = std::move(file);
+    return download_.resume();
+}
+
+bool Connection::start_part(EventLoop& event_loop, std::string bytes) {
+    set_response(std::move(bytes));
     // 业务完成，连接开始准备发送
     processing_ = false;
     state_.io_idle_since = std::chrono::steady_clock::now();
@@ -212,12 +237,10 @@ ConnectionAction Connection::handle_event(EventLoop& event_loop, HttpRequest& re
             return ConnectionAction::Close;
         }
 
-        if(file_) {
-            // Drop the consumed allocation before another worker allocates a chunk.
-            std::string{}.swap(state_.response_bytes);
-            state_.sent_bytes = 0;
-            processing_ = true;
-            return ConnectionAction::NeedFileChunk;
+        if(download_) {
+            if(!download_.resume()) return ConnectionAction::Close;
+            if(!download_.done()) return ConnectionAction::Keep;
+            download_ = DownloadTask{};
         }
 
         if(!keep_alive_) {

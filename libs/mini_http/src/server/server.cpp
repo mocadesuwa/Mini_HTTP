@@ -285,10 +285,7 @@ bool Server::handle_event(int fd, std::uint32_t events) {
     ConnectionAction action = connection.handle_event(
         event_loop_, request);
 
-    if(action == ConnectionAction::NeedFileChunk) {
-        const bool submitted = dispatch_file_read(client_fd, connection.id(), connection.take_file());
-        action = submitted ? ConnectionAction::Keep : ConnectionAction::Close;
-    } else if(action == ConnectionAction::RequestReady) {
+    if(action == ConnectionAction::RequestReady) {
         const bool submitted = dispatch_request(
             client_fd, connection.id(), std::move(request));
 
@@ -382,8 +379,6 @@ bool Server::dispatch_request(
 }
 
 bool Server::dispatch_file_read(int fd, std::uint64_t id, std::shared_ptr<FileBody> file) {
-    if(!event_loop_.modify_fd(fd, 0)) return false;
-
     return thread_pool_.submit([this, fd, id, file = std::move(file)]() mutable {
         std::string bytes;
         try {
@@ -391,20 +386,36 @@ bool Server::dispatch_file_read(int fd, std::uint64_t id, std::shared_ptr<FileBo
         } catch(const std::exception& error) {
             log(LogLevel::Error, error.what());
         }
-        post_part(fd, id, std::move(bytes), std::move(file));
+        // 回调只携带连接标识和数据，断连后无需访问已销毁的协程帧。
+        if(!event_loop_.post([this, fd, id, bytes = std::move(bytes)]() mutable {
+            auto it = connections_.find(fd);
+            if(it == connections_.end() || it->second.id() != id) return;
+            if(!it->second.file_chunk_ready(std::move(bytes))) close_connection(fd);
+        })) {
+            log(LogLevel::Error, "post file read failed");
+        }
     });
 }
 
 void Server::post_part(int fd, std::uint64_t id, std::string bytes, std::shared_ptr<FileBody> file) {
-    // Empty files need only headers; the last data chunk needs no successor.
-    if(file && file->remaining() == 0) file.reset();
     if(!event_loop_.post([this, fd, id, bytes = std::move(bytes), file = std::move(file)]() mutable {
         auto it = connections_.find(fd);
         if(it == connections_.end() || it->second.id() != id) return;
-        // Every successful part (including headers for an empty file) is nonempty.
-        if(bytes.empty() || !it->second.start_part(event_loop_, std::move(bytes), std::move(file))) {
+        if(bytes.empty()) {
             close_connection(fd);
+            return;
         }
+        auto& connection = it->second;
+        bool started;
+        if(file) {
+            started = connection.start_download(event_loop_, std::move(bytes), std::move(file),
+                [this, fd, id](const std::shared_ptr<FileBody>& source) {
+                    return dispatch_file_read(fd, id, source);
+                });
+        } else {
+            started = connection.start_part(event_loop_, std::move(bytes));
+        }
+        if(!started) close_connection(fd);
     })) {
         log(LogLevel::Error, "post response failed");
     }

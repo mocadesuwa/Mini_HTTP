@@ -1,0 +1,3 @@
+# 与 VS Code 的 Debug 构建共用头文件路径和 C++ 标准。
+CompileFlags:
+  CompilationDatabase: build-debug

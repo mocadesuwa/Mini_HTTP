@@ -2,6 +2,9 @@
 
 #include "mini_http/http/http_request.h"
 
+#include "mini_http/reactor/download_task.h"
+
+#include <functional>
 #include <memory>
 #include <string>
 #include <cstddef>
@@ -52,8 +55,7 @@ class FileBody;
 enum class ConnectionAction {
     Keep,
     Close,
-    RequestReady,
-    NeedFileChunk
+    RequestReady
 };
 
 class Connection {
@@ -82,8 +84,11 @@ public:
     bool start_response(
         EventLoop& event_loop, std::string bytes, bool keep_alive = false);
 
-    bool start_part(EventLoop& event_loop, std::string bytes, std::shared_ptr<FileBody> file);
-    std::shared_ptr<FileBody> take_file() noexcept;
+    using SubmitRead = std::function<bool(const std::shared_ptr<FileBody>&)>;
+    bool start_part(EventLoop& event_loop, std::string bytes);
+    bool start_download(EventLoop& loop, std::string headers,
+                        std::shared_ptr<FileBody> file, SubmitRead submit);
+    bool file_chunk_ready(std::string bytes);
 
     bool idle_timed_out(
         std::chrono::steady_clock::time_point now,
@@ -95,7 +100,9 @@ private:
     int client_fd_{-1};
     std::uint64_t id_{0};
     ConnectionState state_;
-    std::shared_ptr<FileBody> file_; // Present when more file bytes remain to be read.
+    DownloadTask send_file(EventLoop& loop, std::string headers,
+                           std::shared_ptr<FileBody> file, SubmitRead submit);
+    DownloadTask download_;
     bool processing_{false};
 
     bool keep_alive_{false};
